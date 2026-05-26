@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>互动CV - 物理魔法全模态空间（超流畅艺术版）</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 0; background: #050505;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            height: 100vh; overflow: hidden;
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            user-select: none;
+        }
+        .container {
+            position: relative; width: 90vw; height: 90vh; max-width: 90vw; max-height: 90vh;
+            box-shadow: 0 25px 60px rgba(0,0,0,0.85); border-radius: 16px; overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.08); background: #111;
+            display: flex; justify-content: center; align-items: center;
+        }
+        #video { display: none; }
+        #canvas { width: 100%; height: 100%; object-fit: contain; transform: scaleX(-1); }
+        
+        /* 科技感可视化配置面板 */
+        .config-panel {
+            position: absolute; top: 20px; right: 20px; z-index: 20;
+            background: rgba(15, 15, 15, 0.65); backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px;
+            padding: 15px; width: 210px; color: #fff;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .config-title {
+            font-size: 13px; font-weight: bold; letter-spacing: 1px;
+            margin-bottom: 12px; color: #00FFCC; border-bottom: 1px solid rgba(255,255,255,0.1);
+            padding-bottom: 6px; text-transform: uppercase;
+        }
+        .config-item {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 9px; font-size: 11px; color: rgba(255,255,255,0.85);
+        }
+        .switch {
+            position: relative; display: inline-block; width: 34px; height: 18px;
+        }
+        .switch input { display: none; }
+        .slider {
+            position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(255,255,255,0.15); transition: .3s; border-radius: 18px;
+        }
+        .slider:before {
+            position: absolute; content: ""; height: 12px; width: 12px; left: 3px; bottom: 3px;
+            background-color: white; transition: .3s; border-radius: 50%;
+        }
+        input:checked + .slider { background-color: #00FFCC; }
+        input:checked + .slider:before { transform: translateX(16px); }
+
+        .controls { position: absolute; bottom: 25px; z-index: 10; }
+        .btn-record {
+            background: #FF007F; color: white; border: none; padding: 12px 30px;
+            font-size: 15px; font-weight: bold; border-radius: 30px; cursor: pointer;
+            box-shadow: 0 10px 25px rgba(255, 0, 127, 0.4); transition: all 0.2s ease;
+            display: flex; align-items: center; gap: 10px; backdrop-filter: blur(5px);
+        }
+        .btn-record:hover { background: #e60072; transform: scale(1.05); }
+        .btn-record.recording { background: rgba(240, 240, 240, 0.2); border: 1px solid rgba(255, 255, 255, 0.4); animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+        
+        .hint {
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+            color: rgba(255,255,255,0.9); background: rgba(15, 15, 15, 0.75); backdrop-filter: blur(5px);
+            padding: 8px 25px; border-radius: 30px; font-size: 13px; letter-spacing: 1px;
+            pointer-events: none; border: 1px solid rgba(255,255,255,0.15); text-align: center; z-index: 10; line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="config-panel">
+        <div class="config-title">⚙ 玩法配置中心</div>
+        <div class="config-item"><span>🔲 双手比框 (彩色视窗)</span><label class="switch"><input type="checkbox" id="cfg_window" checked><span class="slider"></span></label></div>
+        <div class="config-item"><span>🎨 捏合指尖 (霓虹涂鸦)</span><label class="switch"><input type="checkbox" id="cfg_draw" checked><span class="slider"></span></label></div>
+        <div class="config-item"><span>🌌 五指张开 (星云风暴)</span><label class="switch"><input type="checkbox" id="cfg_nebula" checked><span class="slider"></span></label></div>
+        <div class="config-item"><span>✌ 剪刀手势 (空气电音)</span><label class="switch"><input type="checkbox" id="cfg_synth" checked><span class="slider"></span></label></div>
+        <div class="config-item"><span>🎈 OK手势 (拟真气球)</span><label class="switch"><input type="checkbox" id="cfg_balloon" checked><span class="slider"></span></label></div>
+    </div>
+
+    <div class="hint">
+        🖐 捏合: 涂鸦 | 👐 双手: 彩色视窗 | 🖐 张开: 星云风暴<br>
+        ✌ 剪刀: 唤醒电音打击乐 | 👌 OK: 触碰气球
+    </div>
+    <video id="video" width="640" height="480" autoplay playsinline></video>
+    <canvas id="canvas" width="640" height="480"></canvas>
+    
+    <div class="controls">
+        <button id="recordBtn" class="btn-record">
+            <span id="recordIcon" style="display:inline-block; width:12px; height:12px; background:white; border-radius:50%;"></span>
+            <span id="recordText">开始录制视频</span>
+        </button>
+    </div>
+</div>
+
+<script>
+    const videoElement = document.getElementById('video');
+    const canvasElement = document.getElementById('canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const recordBtn = document.getElementById('recordBtn');
+    const recordText = document.getElementById('recordText');
+    const recordIcon = document.getElementById('recordIcon');
+
+    // 玩法开关
+    const config = { window: true, draw: true, nebula: true, synth: true, balloon: true };
+    document.getElementById('cfg_window').addEventListener('change', (e) => config.window = e.target.checked);
+    document.getElementById('cfg_draw').addEventListener('change', (e) => config.draw = e.target.checked);
+    document.getElementById('cfg_nebula').addEventListener('change', (e) => config.nebula = e.target.checked);
+    document.getElementById('cfg_synth').addEventListener('change', (e) => config.synth = e.target.checked);
+    document.getElementById('cfg_balloon').addEventListener('change', (e) => config.balloon = e.target.checked);
+
+    // 涂鸦防抖缓冲核心设计
+    let strokeHistory = []; 
+    let drawMissingFrames = 0;      // 连续丢失画画手势的帧数计数
+    const MAX_DRAW_MISSING_FRAMES = 5; // 允许最大断链缓冲帧数（极度丝滑的关键）
+    let lastStoredPoint = null;     // 存储上一个轨迹点用于平滑滤波
+    let isCurrentlyDrawing = false; // 画笔在当前轨道状态控制
+
+    let particles = [];
+
+    // 物理气球
+    let balloon = {
+        x: 320, y: -50, vx: 0, vy: 0, radius: 36, hue: 190, lastHitTime: 0, hasSpawned: false
+    };
+
+    const GRAVITY = 0.22;      
+    const FRICTION = 0.99;    
+    const BOUNCE = -0.75;      
+
+    let lastScissorsTime = 0; 
+    const DISAPPEAR_DELAY = 2000; 
+
+    // Web Audio
+    let audioCtx = null;
+    function initAudio() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    
+    function playSynthTone(freq, type="sine", duration=0.15, gainVal=0.25) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        osc.type = type; osc.frequency.value = freq;
+        gainNode.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gainNode); gainNode.connect(audioCtx.destination);
+        if (isRecording && canvasStreamDestination) gainNode.connect(canvasStreamDestination);
+        osc.start(); osc.stop(audioCtx.currentTime + duration);
+    }
+
+    const pads = [
+        { x: 40,  y: 60, w: 110, h: 45, color: '#FF00FF', label: 'DEEP BASS', freq: 95,  type: 'triangle', active: false },
+        { x: 190, y: 60, w: 110, h: 45, color: '#00FFFF', label: 'FM SYNTH', freq: 350, type: 'sawtooth', active: false },
+        { x: 340, y: 60, w: 110, h: 45, color: '#00FF66', label: 'NEON LEAD', freq: 523, type: 'sine',     active: false },
+        { x: 490, y: 60, w: 110, h: 45, color: '#FFFF00', label: 'TECH CHIP', freq: 784, type: 'square',   active: false }
+    ];
+
+    let mediaRecorder; let recordedChunks = []; let isRecording = false; let audioTrack = null; let canvasStreamDestination = null; 
+
+    const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+    hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+    hands.onResults(onResults);
+
+    function onResults(results) {
+        initAudio(); 
+        const width = canvasElement.width;
+        const height = canvasElement.height;
+        const currentTime = Date.now();
+
+        // 1. 黑白基础底层
+        canvasCtx.clearRect(0, 0, width, height);
+        canvasCtx.save();
+        canvasCtx.filter = 'grayscale(100%) contrast(115%) brightness(85%)';
+        canvasCtx.drawImage(results.image, 0, 0, width, height);
+        canvasCtx.restore();
+
+        let isOkGestureActive = false;
+        let isDrawingHandDetectedThisFrame = false; 
+        let isDrawingAllowed = true; 
+        let trackedJoints = []; 
+        let rawPosX = 0; let rawPosY = 0;
+
+        // 2. 双手指尖经典比框 (功能一)
+        if (config.window && results.multiHandLandmarks && results.multiHandLandmarks.length === 2) {
+            const hand1 = results.multiHandLandmarks[0]; const hand2 = results.multiHandLandmarks[1];
+            const p1 = { x: hand1[8].x * width, y: hand1[8].y * height }; 
+            const p2 = { x: hand1[4].x * width, y: hand1[4].y * height }; 
+            const p3 = { x: hand2[8].x * width, y: hand2[8].y * height }; 
+            const p4 = { x: hand2[4].x * width, y: hand2[4].y * height }; 
+
+            const diagonal1_Tendency = Math.hypot(p1.x - p4.x, p1.y - p4.y);
+            const diagonal2_Tendency = Math.hypot(p2.x - p3.x, p2.y - p3.y);
+            const xs = [p1.x, p2.x, p3.x, p4.x]; const ys = [p1.y, p2.y, p3.y, p4.y];
+            const minX = Math.min(...xs); const maxX = Math.max(...xs); const minY = Math.min(...ys); const maxY = Math.max(...ys);
+            const rectW = maxX - minX; const rectH = maxY - minY;
+
+            if (diagonal1_Tendency < 500 && diagonal2_Tendency < 500 && rectW > 100 && rectH > 100) {
+                canvasCtx.save(); canvasCtx.strokeStyle = '#00FFCC'; canvasCtx.lineWidth = 4;
+                canvasCtx.strokeRect(minX, minY, rectW, rectH);
+                canvasCtx.beginPath(); canvasCtx.rect(minX, minY, rectW, rectH); canvasCtx.clip();
+                canvasCtx.drawImage(results.image, 0, 0, width, height); canvasCtx.restore();
+            }
+        }
+
+        // 3. 多模态解耦防抖状态机
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            results.multiHandLandmarks.forEach(handMark => {
+                handMark.forEach(joint => { trackedJoints.push({ x: joint.x * width, y: joint.y * height }); });
+            });
+
+            const landmarks = results.multiHandLandmarks[0];
+            const thumbTip = landmarks[4]; const indexTip = landmarks[8]; const middleTip = landmarks[12];
+            const ringTip = landmarks[16]; const pinkyTip = landmarks[20];
+
+            const d_thumb_index = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+            const d_thumb_middle = Math.hypot(thumbTip.x - middleTip.x, thumbTip.y - middleTip.y);
+            const d_index_base = Math.hypot(indexTip.x - landmarks[5].x, indexTip.y - landmarks[5].y);
+            const d_middle_base = Math.hypot(middleTip.x - landmarks[9].x, middleTip.y - landmarks[9].y);
+            const d_ring_base = Math.hypot(ringTip.x - landmarks[13].x, ringTip.y - landmarks[13].y);
+            const d_pinky_base = Math.hypot(pinkyTip.x - landmarks[17].x, pinkyTip.y - landmarks[17].y);
+
+            // 【第一步：解耦排他】：检测严格 OK 手势 (用于玩气球)
+            if (config.balloon && d_thumb_index < 0.04 && d_middle_base > 0.09 && d_ring_base > 0.09) {
+                isOkGestureActive = true;
+                isDrawingAllowed = false; // 玩气球时强制锁死画画
+            }
+
+            // 【第二步：涂鸦状态检测】：适当放宽判定边界（从0.04优雅放宽到0.06），防止自然放松时断链
+            if (isDrawingAllowed && d_thumb_index < 0.06 && d_thumb_middle > 0.05) {
+                isDrawingHandDetectedThisFrame = true;
+                rawPosX = indexTip.x * width;
+                rawPosY = indexTip.y * height;
+            }
+
+            // 【玩法三】：五指大张开 -> 精致星云风暴
+            if (config.nebula && d_index_base > 0.12 && d_middle_base > 0.12 && d_ring_base > 0.12 && d_pinky_base > 0.12 && d_thumb_index > 0.08) {
+                const tips = [landmarks[4], landmarks[8], landmarks[12], landmarks[16], landmarks[20]];
+                tips.forEach((tip, idx) => {
+                    if(Math.random() > 0.4) {
+                        const angle = Math.random() * Math.PI * 2; const speed = Math.random() * 4 + 1.5; 
+                        particles.push({
+                            x: tip.x * width, y: tip.y * height,
+                            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 0.5, 
+                            alpha: 1, decay: Math.random() * 0.02 + 0.015, 
+                            color: `hsl(${(idx * 72 + currentTime/15) % 360}, 100%, 65%)`, 
+                            size: Math.random() * 3.5 + 2, useGravity: true 
+                        });
+                    }
+                });
+            }
+
+            // 【玩法四】：“✌ (剪刀手)” -> 触发打击乐
+            if (config.synth && d_index_base > 0.12 && d_middle_base > 0.12 && d_ring_base < 0.08 && d_pinky_base < 0.08) {
+                lastScissorsTime = currentTime; 
+                const ix = indexTip.x * width; const iy = indexTip.y * height;
+                pads.forEach(pad => {
+                    const actualTargetX = width - ix; 
+                    if (actualTargetX > pad.x && actualTargetX < pad.x + pad.w && iy > pad.y && iy < pad.y + pad.h) {
+                        if (!pad.active) {
+                            pad.active = true; playSynthTone(pad.freq, pad.type, 0.18, 0.35);
+                            for(let k=0; k<12; k++){
+                                const pAngle = Math.random() * Math.PI * 2; const pSpeed = Math.random() * 4 + 1;
+                                particles.push({
+                                    x: ix, y: iy, vx: Math.cos(pAngle) * pSpeed, vy: Math.sin(pAngle) * pSpeed,
+                                    alpha: 1, decay: 0.04, color: pad.color, size: Math.random()*3 + 1.5, useGravity: false
+                                });
+                            }
+                        }
+                    } else { pad.active = false; }
+                });
+            }
+        }
+
+        // 🛠️【核心涂鸦高阶防抖平滑算法】
+        if (config.draw) {
+            if (isDrawingHandDetectedThisFrame) {
+                drawMissingFrames = 0; // 重置丢失计数
+                
+                // 引入高级指数加权移动平均滤波 (平滑抖动)
+                let finalX = rawPosX; let finalY = rawPosY;
+                if (lastStoredPoint) {
+                    finalX = lastStoredPoint.x * 0.3 + rawPosX * 0.7;
+                    finalY = lastStoredPoint.y * 0.3 + rawPosY * 0.7;
+                }
+
+                if (!isCurrentlyDrawing) {
+                    strokeHistory.push([]); // 另起一条流畅新轨道
+                    isCurrentlyDrawing = true;
+                }
+                strokeHistory[strokeHistory.length - 1].push({ x: finalX, y: finalY });
+                lastStoredPoint = { x: finalX, y: finalY };
+
+                // 画笔动态核心小高亮
+                canvasCtx.beginPath(); canvasCtx.arc(finalX, finalY, 5, 0, 2 * Math.PI);
+                canvasCtx.fillStyle = '#FF007F'; canvasCtx.fill();
+            } else {
+                // 如果本帧丢失，开启“智能缓冲时空隧道”，允许缓冲5帧
+                if (isCurrentlyDrawing) {
+                    drawMissingFrames++;
+                    if (drawMissingFrames > MAX_DRAW_MISSING_FRAMES) {
+                        isCurrentlyDrawing = false; // 真正断开连接
+                        lastStoredPoint = null;
+                    }
+                }
+            }
+        }
+
+        // 4. 空气打击乐 UI 智能缓冲渲染
+        if (config.synth && (currentTime - lastScissorsTime < DISAPPEAR_DELAY)) {
+            pads.forEach(pad => {
+                canvasCtx.save();
+                canvasCtx.fillStyle = pad.active ? '#FFFFFF' : 'rgba(15, 15, 15, 0.55)';
+                canvasCtx.strokeStyle = pad.color; canvasCtx.lineWidth = pad.active ? 4 : 2;
+                canvasCtx.shadowBlur = pad.active ? 20 : 6; canvasCtx.shadowColor = pad.color;
+                canvasCtx.strokeRect(width - pad.x - pad.w, pad.y, pad.w, pad.h);
+                canvasCtx.fillRect(width - pad.x - pad.w, pad.y, pad.w, pad.h);
+                canvasCtx.scale(-1, 1); canvasCtx.fillStyle = pad.active ? '#000000' : '#FFFFFF';
+                canvasCtx.font = 'bold 11px monospace';
+                canvasCtx.fillText(pad.label, -(width - pad.x - pad.w + pad.w/2 - 28), pad.y + pad.h/2 + 4);
+                canvasCtx.restore();
+            });
+        }
+
+        // 5. 常驻全局物理气球模拟
+        if (config.balloon) {
+            if (isOkGestureActive && !balloon.hasSpawned) {
+                balloon.x = width / 2; balloon.y = 80; balloon.vx = (Math.random() - 0.5) * 3; balloon.vy = 2;
+                balloon.hasSpawned = true;
+            }
+            if (balloon.hasSpawned) {
+                balloon.vy += GRAVITY; balloon.vx *= FRICTION; balloon.vy *= FRICTION;
+                balloon.x += balloon.vx; balloon.y += balloon.vy;
+
+                if (currentTime - balloon.lastHitTime > 500) {
+                    for (let i = 0; i < trackedJoints.length; i++) {
+                        const joint = trackedJoints[i];
+                        const dist = Math.hypot(balloon.x - joint.x, balloon.y - joint.y);
+                        if (dist < balloon.radius + 10) { 
+                            balloon.lastHitTime = currentTime; 
+                            const angle = Math.atan2(balloon.y - joint.y, balloon.x - joint.x);
+                            const hitVelocity = 7.5; 
+                            balloon.vx = Math.cos(angle) * hitVelocity; balloon.vy = Math.sin(angle) * hitVelocity - 2;
+                            playSynthTone(520 + Math.random()*150, "sine", 0.15, 0.3);
+                            balloon.hue = (balloon.hue + 60) % 360; 
+                            for(let m=0; m<10; m++) {
+                                const pA = angle + (Math.random() - 0.5) * 1.2; const pS = Math.random() * 3 + 1.5;
+                                particles.push({
+                                    x: balloon.x, y: balloon.y, vx: Math.cos(pA) * pS, vy: Math.sin(pA) * pS,
+                                    alpha: 1, decay: 0.035, color: `hsl(${balloon.hue}, 100%, 70%)`, size: Math.random() * 3 + 1.5, useGravity: false
+                                });
+                            }
+                            break; 
+                        }
+                    }
+                }
+                if (balloon.x - balloon.radius < 0) { balloon.x = balloon.radius; balloon.vx *= BOUNCE; }
+                else if (balloon.x + balloon.radius > width) { balloon.x = width - balloon.radius; balloon.vx *= BOUNCE; }
+                if (balloon.y - balloon.radius < 0) { balloon.y = balloon.radius; balloon.vy *= BOUNCE; }
+                else if (balloon.y + balloon.radius > height) { balloon.y = height - balloon.radius; balloon.vy *= BOUNCE; balloon.vx *= 0.82; }
+
+                canvasCtx.save();
+                let glowGrad = canvasCtx.createRadialGradient(balloon.x, balloon.y, 1, balloon.x, balloon.y, balloon.radius);
+                glowGrad.addColorStop(0, '#FFFFFF'); glowGrad.addColorStop(0.2, `hsl(${balloon.hue}, 100%, 65%)`); glowGrad.addColorStop(1, 'rgba(0,0,0,0)');
+                canvasCtx.shadowColor = `hsl(${balloon.hue}, 100%, 50%)`; canvasCtx.shadowBlur = 20;
+                canvasCtx.fillStyle = glowGrad; canvasCtx.beginPath(); canvasCtx.arc(balloon.x, balloon.y, balloon.radius, 0, Math.PI * 2); canvasCtx.fill();
+                canvasCtx.restore();
+            }
+        } else { balloon.hasSpawned = false; }
+
+        // 6. 星云发光粒子物理重绘
+        for (let i = particles.length - 1; i >= 0; i--) {
+            let p = particles[i];
+            if(p.useGravity) { p.vy += 0.08; p.vx *= 0.94; p.vy *= 0.94; }
+            p.x += p.vx; p.y += p.vy; p.alpha -= p.decay;
+            if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+            canvasCtx.save(); canvasCtx.globalAlpha = p.alpha; canvasCtx.fillStyle = p.color;
+            canvasCtx.shadowBlur = p.useGravity ? 10 : 4; canvasCtx.shadowColor = p.color;
+            canvasCtx.beginPath(); canvasCtx.arc(p.x, p.y, p.size, 0, Math.PI * 2); canvasCtx.fill();
+            canvasCtx.restore();
+        }
+
+        // 7. 画笔霓虹线条平滑重绘 (受配置控制)
+        if (config.draw && strokeHistory.length > 0) {
+            strokeHistory.forEach(stroke => {
+                if (stroke.length < 2) return;
+                canvasCtx.save();
+                canvasCtx.lineCap = 'round'; canvasCtx.lineJoin = 'round';
+                canvasCtx.beginPath(); canvasCtx.moveTo(stroke[0].x, stroke[0].y);
+                for (let i = 1; i < stroke.length; i++) { canvasCtx.lineTo(stroke[i].x, stroke[i].y); }
+                canvasCtx.strokeStyle = 'rgba(255, 0, 127, 0.35)'; canvasCtx.lineWidth = 12;
+                canvasCtx.shadowColor = '#FF007F'; canvasCtx.shadowBlur = 25; canvasCtx.stroke();
+
+                canvasCtx.beginPath(); canvasCtx.moveTo(stroke[0].x, stroke[0].y);
+                for (let i = 1; i < stroke.length; i++) { canvasCtx.lineTo(stroke[i].x, stroke[i].y); }
+                canvasCtx.strokeStyle = '#FFFFFF'; canvasCtx.lineWidth = 4; canvasCtx.stroke();
+                canvasCtx.restore();
+            });
+        }
+    }
+
+    // 基础设备权限加载
+    navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+    .then(stream => {
+        videoElement.srcObject = stream; audioTrack = stream.getAudioTracks()[0];
+        const camera = new Camera(videoElement, { onFrame: async () => { await hands.send({ image: videoElement }); }, width: 640, height: 480 });
+        camera.start(); initRecordLogic();
+    })
+    .catch(err => { console.error("加载流权限失败: ", err); alert("请授予摄像头和麦克风权限！"); });
+
+    // 录制混音中枢
+    function initRecordLogic() {
+        recordBtn.addEventListener('click', () => {
+            if (!isRecording) {
+                recordedChunks = []; const canvasStream = canvasElement.captureStream(30);
+                if (audioCtx) {
+                    canvasStreamDestination = audioCtx.createMediaStreamDestination();
+                    if (audioTrack) {
+                        const mediaStreamSource = audioCtx.createMediaStreamSource(new MediaStream([audioTrack]));
+                        mediaStreamSource.connect(canvasStreamDestination);
+                    }
+                    canvasStream.addTrack(canvasStreamDestination.stream.getAudioTracks()[0]);
+                } else if (audioTrack) { canvasStream.addTrack(audioTrack); }
+
+                let options = { mimeType: 'video/webm;codecs=vp9,opus' };
+                if (!MediaRecorder.isTypeSupported(options.mimeType)) options = { mimeType: 'video/webm;codecs=h264' };
+                if (!MediaRecorder.isTypeSupported(options.mimeType)) options = { mimeType: 'video/mp4' }; 
+
+                try { mediaRecorder = new MediaRecorder(canvasStream, options); } catch (e) { mediaRecorder = new MediaRecorder(canvasStream); }
+                mediaRecorder.ondataavailable = (event) => { if (event.data && event.data.size > 0) recordedChunks.push(event.data); };
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(recordedChunks, { type: 'video/mp4' }); const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a'); a.style.display = 'none'; a.href = url;
+                    a.download = `终极流畅多模态交互秀_${Date.now()}.mp4`; document.body.appendChild(a); a.click();
+                    setTimeout(() => { document.body.removeChild(a); window.URL.revokeObjectURL(url); }, 100);
+                };
+                mediaRecorder.start(); isRecording = true;
+                recordBtn.classList.add('recording'); recordIcon.style.borderRadius = '0%'; recordText.innerText = "停止录制并保存";
+            } else {
+                mediaRecorder.stop(); isRecording = false;
+                recordBtn.classList.remove('recording'); recordIcon.style.borderRadius = '50%'; recordText.innerText = "开始录制视频";
+            }
+        });
+    }
+</script>
+
+</body>
+</html>
